@@ -400,6 +400,9 @@ select, .add input, dialog input, .notes textarea {
 }
 .fab[hidden] { display: none; }
 .fab .plus { font-size: 1.2rem; line-height: 1; }
+@media (min-width: 760px) {
+  .fab { position: static; flex: 0 0 auto; box-shadow: none; }
+}
 dialog {
   width: min(460px, calc(100% - 24px));
   max-height: calc(100% - 24px);
@@ -464,13 +467,13 @@ dialog input, dialog select { display: block; width: 100%; margin-top: 4px; font
 <header>
   <div class="masthead"><div class="brand">The Love List <span aria-hidden="true">&#9825;</span></div><div id="status" role="status"></div></div>
   <div id="account"></div>
+  <button class="primary fab" id="fab" data-act="add-open" hidden><span class="plus" aria-hidden="true">+</span> New trait</button>
 </header>
 <main id="app"></main>
 <footer class="site-footer">
   <a href="privacy/">Privacy policy</a>
   <a href="mailto:hello@dragonmistforge.com">Support</a>
 </footer>
-<button class="primary fab" id="fab" data-act="add-open" hidden><span class="plus" aria-hidden="true">+</span> New trait</button>
 <dialog id="add-dialog" aria-labelledby="add-title">
   <form data-form="add-trait">
     <h2 id="add-title">Add a trait</h2>
