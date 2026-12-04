@@ -81,6 +81,10 @@ header {
 #account a { display: inline-flex; align-items: center; min-height: 44px; }
 main { padding-bottom: 8px; }
 .site-footer { display: flex; flex-wrap: wrap; column-gap: 16px; padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+.origin-story { flex: 0 0 100%; border-top: 1px solid var(--line); margin-top: 8px; }
+.origin-story summary { font: 650 1.35rem/1.2 var(--display); }
+.origin-story-copy { max-width: 65ch; padding: 0 0 8px; }
+.origin-story-copy p { margin: 0 0 12px; }
 .site-footer a { display: inline-flex; align-items: center; min-height: 44px; font-size: .875rem; }
 h1, h2, h3, p { overflow-wrap: anywhere; }
 h1, h2 { font-family: var(--display); font-weight: 650; line-height: 1.15; }
@@ -346,7 +350,7 @@ summary h2 { margin: 0; }
 .row .text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .row textarea.text { min-height: 44px; }
 .row select { max-width: 100%; }
-select, .add input, dialog input, .notes textarea {
+select, .add input, dialog input, .notes textarea, .observation textarea {
   min-height: 44px;
   min-width: 0;
   border: 1px solid var(--line);
@@ -356,9 +360,10 @@ select, .add input, dialog input, .notes textarea {
 }
 .add { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .add label { flex: 1 1 230px; min-width: 0; font-weight: 600; }
-.add input { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
+.add input, .add select { display: block; width: 100%; margin-top: 4px; font-weight: 400; }
 .people-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
 .person-card { border: 1px solid var(--line); background: var(--surface); border-radius: 16px; padding: 12px 16px 16px; min-width: 0; }
+.person-card .person-type { margin: 0 0 4px; }
 .person-card .link { display: block; width: 100%; font: 650 1.35rem var(--display); overflow-wrap: anywhere; }
 
 .metrics {
@@ -377,6 +382,13 @@ select, .add input, dialog input, .notes textarea {
 .person-summary .metrics { margin-top: 14px; }
 .notes { display: block; font-weight: 600; margin: 12px 0; }
 .notes textarea { display: block; width: 100%; margin-top: 4px; font-weight: 400; resize: vertical; }
+.person-kind, .reflection-jump { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 14px 2px 0; }
+.reflection-jump { min-height: 44px; }
+.observation { flex: 0 1 100%; min-width: 0; }
+.observation > summary { color: var(--accent); font-size: .875rem; min-height: 44px; }
+.observation textarea { display: block; width: 100%; resize: vertical; }
+.reflection-entry + .reflection-entry { margin-top: 10px; border-top: 1px solid var(--line); }
+.reflection-entry .notes { margin-bottom: 0; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 10px; min-width: 0; max-width: 100%; }
 .seg button { flex: 1 1 auto; min-width: 0; min-height: 44px; border: 0; background: var(--surface); padding: 6px 10px; font-size: .875rem; line-height: 1.25; }
 .seg button:first-child { border-radius: 9px 0 0 9px; }
@@ -467,10 +479,17 @@ dialog input, dialog select { display: block; width: 100%; margin-top: 4px; font
 <header>
   <div class="masthead"><div class="brand">The Love List <span aria-hidden="true">&#9825;</span></div><div id="status" role="status"></div></div>
   <div id="account"></div>
-  <button class="primary fab" id="fab" data-act="add-open" hidden><span class="plus" aria-hidden="true">+</span> New trait</button>
+  <button class="primary fab" id="fab" data-act="add-open" title="Add your own trait to your list" hidden><span class="plus" aria-hidden="true">+</span> New trait</button>
 </header>
 <main id="app"></main>
 <footer class="site-footer">
+  <details id="origin-story" class="origin-story" open>
+    <summary>Why I made The Love List</summary>
+    <div class="origin-story-copy">
+      <p>Three years ago, I got divorced after 25 years of marriage. I learned a lot about myself and what I wanted in a partner, and I wanted to write it down before the oxytocin kicked in. I came up with 72 traits, some required and some optional.</p>
+      <p>Now I’m happily married to a wonderful partner who matched 70 of those traits and showed me plenty of things I hadn’t even thought to put on the list. I made The Love List to share what I learned with my kids and anyone else it might help.</p>
+    </div>
+  </details>
   <a href="privacy/">Privacy policy</a>
   <a href="mailto:hello@dragonmistforge.com">Support</a>
 </footer>
