@@ -34,6 +34,7 @@ state = state ? restoreList(state) : newState();
 const signInPrompt = readBrowserData(PROMPT_KEY) ?? { steps: [], dismissed: false };
 let view = 'build', personId = null;
 let openingLetter = false;
+let lastQuickAnswerTap = null;
 const reviewGroups = new Map();
 const openObservations = new Set();
 let saveTimer = null, saving = false, editVersion = 0, savedVersion = 0;
@@ -540,13 +541,22 @@ function buildView() {
         <button class="link" data-act="question-set" data-set="quick">Go to quick start</button>`;
 
   if (pos >= questions.length) {
+    if (quick) return `${progress}<section class="card done quick-finish" tabindex="-1" aria-labelledby="quick-finish-title">
+      <h2 id="quick-finish-title">Quick start complete</h2>
+      <p>You can keep building your list by category or review what you’ve chosen so far.</p>
+      <div class="finish-actions">
+        <button class="primary" data-act="question-set" data-set="full">Keep building my list</button>
+        <button class="link" data-act="view" data-v="review">Review my answers</button>
+      </div>
+      <button class="link" data-act="goto" data-i="${questions.length - 1}">Back to last question</button>
+    </section>`;
+
     const left = total - answered;
-    const summary = quick
-      ? 'Review the choices you made so far, or explore the full list by category.'
-      : left ? `${left} trait${left === 1 ? ' is' : 's are'} still unanswered. You can revisit them by category.`
-        : 'Review your list and add anything that’s missing.';
+    const summary = left
+      ? `${left} trait${left === 1 ? ' is' : 's are'} still unanswered. You can revisit them by category.`
+      : 'Review your list and add anything that’s missing.';
     return `${progress}<div class="card done" tabindex="-1">
-      <h2>${quick ? 'You finished the quick start' : 'You reached the end of the questionnaire'}</h2>
+      <h2>You reached the end of the questionnaire</h2>
       <p>${summary}</p>
       <button class="primary" data-act="view" data-v="review">Review my list</button>
     </div>${jump}`;
@@ -773,9 +783,28 @@ async function startList(button) {
 }
 
 
+function moveThroughQuestions(position, step, event) {
+  const finishingQuickStart = state.questionSet === 'quick'
+    && questionPosition() < QUICK_QUESTIONS.length && position === QUICK_QUESTIONS.length;
+  if (finishingQuickStart && event.detail) {
+    lastQuickAnswerTap = { x: event.clientX, y: event.clientY, at: performance.now() };
+  }
+  setQuestionPosition(position);
+  const showPrompt = recordStep(step);
+  changed();
+  focusNextQuestion(showPrompt && !finishingQuickStart);
+}
+
+function repeatedQuickAnswerTap(button, event) {
+  const tap = lastQuickAnswerTap;
+  return tap && event.detail > 0 && button.closest('.quick-finish')
+    && performance.now() - tap.at < 450
+    && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) < 24;
+}
+
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
-  if (!b || b.tagName === 'SELECT') return;
+  if (!b || b.tagName === 'SELECT' || repeatedQuickAnswerTap(b, e)) return;
   const d = b.dataset;
   switch (d.act) {
     case 'start': startList(b); break;
@@ -797,21 +826,13 @@ document.addEventListener('click', e => {
       changed();
       focusQuestion();
       break;
-    case 'goto': {
-      setQuestionPosition(+d.i);
-      const showPrompt = recordStep(d.step);
-      changed();
-      focusNextQuestion(showPrompt);
+    case 'goto':
+      moveThroughQuestions(+d.i, d.step, e);
       break;
-    }
-    case 'choose': {
+    case 'choose':
       setTrait(d.id, { imp: d.imp });
-      setQuestionPosition(questionPosition() + 1);
-      const showPrompt = recordStep(d.id);
-      changed();
-      focusNextQuestion(showPrompt);
+      moveThroughQuestions(questionPosition() + 1, d.id, e);
       break;
-    }
     case 'add-open': openAdd(); break;
     case 'reflection-trait': {
       const text = state.people.find(p => p.id === personId)?.reflection?.[d.key];
