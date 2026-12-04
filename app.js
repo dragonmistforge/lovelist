@@ -16,18 +16,27 @@ const RATE = { y: 'Yes', n: 'No', u: 'Not sure yet' };
 const FLAG_RATE = { y: 'Not seen', n: 'Seen it' };
 const MUST_WARN = 15;
 
-// ?demo runs without Google and saves only in this browser. Used for testing.
-const demo = new URLSearchParams(location.search).has('demo');
+// Keep using this key so lists made in the old browser-only mode still open.
+const BROWSER_LIST_KEY = 'theList.demo';
+const PROMPT_KEY = 'theList.signInPrompt';
+const PROMPT_AFTER = 4;
 
-let token = null, tokenClient = null, sheetId = null, sheetUrl = null, who = '';
-let state = newState();
+let token = null, tokenClient = null, driveList = null, connecting = false;
+let state = readBrowserData(BROWSER_LIST_KEY);
+let started = Boolean(state) || new URLSearchParams(location.search).has('demo');
+state ??= newState();
+const signInPrompt = readBrowserData(PROMPT_KEY) ?? { steps: [], dismissed: false };
 let view = 'build', personId = null;
 const reviewGroups = new Map();
-let saveTimer = null, saving = false, saveAgain = false, dirty = false;
+let saveTimer = null, saving = false, editVersion = 0, savedVersion = 0;
+let browserSaveFailed = false;
 
 const $app = document.getElementById('app');
 const $status = document.getElementById('status');
 const $account = document.getElementById('account');
+const $fab = document.getElementById('fab');
+const $header = document.querySelector('header');
+const $listDialog = document.getElementById('existing-list-dialog');
 
 function newState() { return { version: 1, pos: 0, answers: {}, custom: [], people: [] }; }
 
@@ -40,18 +49,18 @@ function kindOf(cat) { return CATEGORIES.find(c => c.id === cat)?.kind ?? 'pref'
 
 // Questions and custom traits in category order, with the person's answers merged in.
 // Red flags count as chosen until the person turns them off.
-function traits() {
+function traits(snapshot = state) {
   const out = [];
   for (const c of CATEGORIES) {
     for (const q of QUESTIONS) if (q.cat === c.id) {
-      const a = state.answers[q.id] || {};
+      const a = snapshot.answers[q.id] || {};
       out.push({ id: q.id, cat: c.id, kind: c.kind, text: a.text ?? q.t, imp: a.imp ?? (c.kind === 'flag' ? 'flag' : undefined), hint: q.h });
     }
-    for (const t of state.custom) if (t.cat === c.id) out.push({ ...t, kind: c.kind, custom: true });
+    for (const t of snapshot.custom) if (t.cat === c.id) out.push({ ...t, kind: c.kind, custom: true });
   }
   return out;
 }
-function chosen() { return traits().filter(t => t.imp === 'must' || t.imp === 'nice' || t.imp === 'flag'); }
+function chosen(snapshot = state) { return traits(snapshot).filter(t => t.imp === 'must' || t.imp === 'nice' || t.imp === 'flag'); }
 function bucket(t) { return t.imp === 'flag' ? 'flag' : t.imp === 'nice' ? 'nice' : t.kind === 'deal' ? 'deal' : 'must'; }
 function rating(p, t) { return p.ratings[t.id] || (t.kind === 'flag' ? 'y' : 'u'); }
 function rateLabels(t) {
@@ -65,10 +74,10 @@ function setTrait(id, patch) {
   else state.answers[id] = { ...state.answers[id], ...patch };
 }
 
-function score(p) {
+function score(p, snapshot = state) {
   const s = {};
   for (const b of ['flag', 'deal', 'must', 'nice']) s[b] = { y: 0, n: 0, u: 0, total: 0 };
-  for (const t of chosen()) {
+  for (const t of chosen(snapshot)) {
     const b = s[bucket(t)];
     b[rating(p, t)]++; b.total++;
   }
@@ -111,59 +120,139 @@ const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 
 async function signIn() {
-  if (!initGoogle()) return;
+  if (connecting || driveList) return;
+  if (!initGoogle()) {
+    setStatus('Google sign-in is unavailable right now. You can keep using this browser.', true);
+    return;
+  }
+
+  connecting = true;
+  $app.inert = $fab.inert = true;
+  renderAccount();
+  setStatus('Connecting to Google…');
+  let connected = false;
   try {
-    setStatus('Signing in…');
-    await getToken(localStorage.getItem('theList.signedIn') ? '' : 'select_account');
-    localStorage.setItem('theList.signedIn', '1');
+    await getToken('select_account');
     const about = await api('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
-    who = about.user.emailAddress;
-    await openSheet();
-    setStatus('Saved');
-    render();
-  } catch (e) {
-    setStatus('Sign-in failed: ' + e.message, true);
+    const { list, saved } = await findDriveList(about.user.emailAddress);
+    const hasBrowserList = hasProgress(state);
+    const hasSavedList = saved && hasProgress(saved);
+    let next = hasSavedList ? saved : state;
+    let importBrowser = hasBrowserList && !hasSavedList;
+    if (hasSavedList && hasBrowserList) {
+      const choice = await chooseList();
+      if (choice === 'cancel') return;
+      importBrowser = choice === 'combine';
+      if (importBrowser) next = combineLists(saved, state);
+    }
+
+    if (!saved || importBrowser) await writeDriveList(list, next);
+    driveList = list;
+    state = next;
+    if (personId && !state.people.some(p => p.id === personId)) personId = null;
+    started = true;
+    connected = true;
+    if (importBrowser) clearBrowserList();
+  } catch {
+    setStatus('Could not connect to Google Drive. Your browser list is still available.', true);
+  } finally {
+    connecting = false;
+    $app.inert = $fab.inert = false;
+    if (connected) {
+      setStatus('Saved in Google Drive');
+      render();
+      if (view === 'build') focusQuestion();
+    } else {
+      token = null;
+      if (!$status.classList.contains('error')) showStorageStatus();
+      renderAccount();
+      $account.querySelector('[data-act="signin"]')?.focus({ preventScroll: true });
+    }
   }
 }
 
-async function openSheet() {
+async function findDriveList(email) {
   const q = encodeURIComponent(`appProperties has { key='${APP_KEY}' and value='1' } and trashed=false`);
   const found = await api(`${DRIVE}?q=${q}&orderBy=modifiedTime desc&fields=files(id,webViewLink)`);
-  if (found.files.length) {
-    sheetId = found.files[0].id; sheetUrl = found.files[0].webViewLink;
-    const v = await api(`${SHEETS}/${sheetId}/values/${encodeURIComponent(`'${TAB_DATA}'!A:A`)}`);
-    const json = (v.values || []).map(r => r[0]).join('');
-    state = json ? { ...newState(), ...JSON.parse(json) } : newState();
-  } else {
-    const s = await api(SHEETS, { method: 'POST', body: JSON.stringify({
-      properties: { title: 'My Love List – what I want in a partner' },
-      sheets: [
-        { properties: { title: TAB_LIST, gridProperties: { frozenRowCount: 1, frozenColumnCount: 1 } } },
-        { properties: { title: TAB_DATA, hidden: true } },
-      ],
-    }) });
-    sheetId = s.spreadsheetId; sheetUrl = s.spreadsheetUrl;
-    await api(`${DRIVE}/${sheetId}`, { method: 'PATCH', body: JSON.stringify({ appProperties: { [APP_KEY]: '1' } }) });
-    state = newState();
-    await saveNow();
+  const file = found.files[0];
+  if (file) {
+    const meta = await api(`${SHEETS}/${file.id}?fields=spreadsheetId,spreadsheetUrl,sheets(properties(sheetId,title,gridProperties))`);
+    const values = await api(`${SHEETS}/${file.id}/values/${encodeURIComponent(`'${TAB_DATA}'!A:A`)}`);
+    const json = (values.values || []).map(row => row[0]).join('');
+    return { list: driveListFrom(meta, email), saved: json ? { ...newState(), ...JSON.parse(json) } : null };
   }
+
+  const meta = await api(SHEETS, { method: 'POST', body: JSON.stringify({
+    properties: { title: 'My Love List – what I want in a partner' },
+    sheets: [
+      { properties: { title: TAB_LIST, gridProperties: { frozenRowCount: 1, frozenColumnCount: 1 } } },
+      { properties: { title: TAB_DATA, hidden: true } },
+    ],
+  }) });
+  await api(`${DRIVE}/${meta.spreadsheetId}`, { method: 'PATCH', body: JSON.stringify({ appProperties: { [APP_KEY]: '1' } }) });
+  return { list: driveListFrom(meta, email), saved: null };
+}
+
+function driveListFrom(meta, email) {
+  const sheets = Object.fromEntries(meta.sheets.map(({ properties }) => [properties.title, properties]));
+  sheets[TAB_LIST] ??= sheets['My List'];
+  if (!sheets[TAB_DATA] || !sheets[TAB_LIST]) throw new Error('Missing spreadsheet tabs');
+  return { id: meta.spreadsheetId, url: meta.spreadsheetUrl, email, sheets };
+}
+
+function hasProgress(list) {
+  return list.pos > 0 || Object.keys(list.answers).length > 0 || list.custom.length > 0 || list.people.length > 0;
+}
+
+function chooseList() {
+  return new Promise(resolve => {
+    $listDialog.returnValue = 'cancel';
+    $listDialog.addEventListener('close', () => resolve($listDialog.returnValue), { once: true });
+    $listDialog.showModal();
+  });
+}
+
+function combineLists(saved, browser) {
+  const answers = { ...saved.answers };
+  for (const [id, answer] of Object.entries(browser.answers)) {
+    answers[id] = { ...answer, ...saved.answers[id] };
+  }
+  const savedTraits = new Set(saved.custom.map(trait => trait.id));
+  const savedPeople = new Set(saved.people.map(person => person.id));
+  return {
+    ...saved,
+    pos: Math.max(saved.pos, browser.pos),
+    answers,
+    custom: [...saved.custom, ...browser.custom.filter(trait => !savedTraits.has(trait.id))],
+    people: [...saved.people, ...browser.people.filter(person => !savedPeople.has(person.id))],
+  };
 }
 
 function signOut() {
-  if (dirty && !confirm('Some changes are not saved yet. Sign out anyway?')) return;
-  if (token) google.accounts.oauth2.revoke(token, () => {});
-  localStorage.removeItem('theList.signedIn');
-  token = sheetId = sheetUrl = null; who = ''; state = newState(); dirty = false;
-  setStatus('');
+  if (saving) {
+    setStatus('Saving to Google Drive. Try signing out in a moment.');
+    return;
+  }
+  if (editVersion !== savedVersion && !confirm('Some changes are not saved yet. Sign out anyway?')) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (token) window.google?.accounts?.oauth2?.revoke(token, () => {});
+  token = driveList = null;
+  state = readBrowserData(BROWSER_LIST_KEY) ?? newState();
+  editVersion = savedVersion = 0;
+  browserSaveFailed = false;
+  view = 'build';
+  personId = null;
+  saveBrowserList();
   render();
 }
 
 // The readable tab mirrors the original hand-made list: traits down, people across.
-function listRows() {
-  const people = state.people;
+function listRows(snapshot) {
+  const people = snapshot.people;
   const rows = [['Trait', 'Category', 'Importance', ...people.map(p => p.name)]];
   for (const c of CATEGORIES) {
-    const ts = chosen().filter(t => t.cat === c.id);
+    const ts = chosen(snapshot).filter(t => t.cat === c.id);
     if (!ts.length) continue;
     rows.push([c.name]);
     for (const t of ts) rows.push([t.text, c.name, IMP[t.kind][t.imp], ...people.map(p => {
@@ -171,7 +260,7 @@ function listRows() {
       return v === 'u' ? '' : rateLabels(t)[v];
     })]);
   }
-  const scores = people.map(score);
+  const scores = people.map(person => score(person, snapshot));
   rows.push([]);
   rows.push(['Red flags seen', '', '', ...scores.map(s => s.flag.n)]);
   rows.push(['Dealbreakers failed', '', '', ...scores.map(s => s.deal.n)]);
@@ -184,36 +273,105 @@ function listRows() {
   return rows;
 }
 
-async function saveNow() {
-  if (demo) { localStorage.setItem('theList.demo', JSON.stringify(state)); return; }
-  const json = JSON.stringify(state);
+async function writeDriveList(list, snapshot) {
+  const json = JSON.stringify(snapshot);
   const chunks = [];
   for (let i = 0; i < json.length; i += 40000) chunks.push([json.slice(i, i + 40000)]);
-  await api(`${SHEETS}/${sheetId}/values:batchClear`, { method: 'POST', body: JSON.stringify({ ranges: [`'${TAB_DATA}'!A:A`, `'${TAB_LIST}'`] }) });
-  await api(`${SHEETS}/${sheetId}/values:batchUpdate`, { method: 'POST', body: JSON.stringify({
-    valueInputOption: 'RAW',
-    data: [{ range: `'${TAB_DATA}'!A1`, values: chunks }, { range: `'${TAB_LIST}'!A1`, values: listRows() }],
-  }) });
+  const tabs = [
+    tabUpdate(list.sheets[TAB_DATA], chunks, true),
+    tabUpdate(list.sheets[TAB_LIST], listRows(snapshot)),
+  ];
+  const requests = tabs.flatMap(tab => tab.requests);
+  // Update both tabs together so an interrupted save can't clear the old list.
+  await api(`${SHEETS}/${list.id}:batchUpdate`, { method: 'POST', body: JSON.stringify({ requests }) });
+  for (const { tab, rowCount, columnCount } of tabs) {
+    Object.assign(tab.gridProperties, { rowCount, columnCount });
+  }
 }
 
-async function save() {
-  if (saving) { saveAgain = true; return; }
-  saving = true; setStatus('Saving…');
+function tabUpdate(tab, rows, onlyColumnA = false) {
+  const { sheetId, gridProperties } = tab;
+  const rowCount = Math.max(gridProperties.rowCount, rows.length);
+  const columnCount = rows.reduce((max, row) => Math.max(max, row.length), gridProperties.columnCount);
+  const requests = [];
+  if (rowCount > gridProperties.rowCount) {
+    requests.push({ appendDimension: { sheetId, dimension: 'ROWS', length: rowCount - gridProperties.rowCount } });
+  }
+  if (columnCount > gridProperties.columnCount) {
+    requests.push({ appendDimension: { sheetId, dimension: 'COLUMNS', length: columnCount - gridProperties.columnCount } });
+  }
+  requests.push({ updateCells: {
+    range: onlyColumnA ? { sheetId, startColumnIndex: 0, endColumnIndex: 1 } : { sheetId },
+    rows: rows.map(row => ({ values: row.map(value => value === '' ? {} : {
+      userEnteredValue: typeof value === 'number' ? { numberValue: value } : { stringValue: String(value) },
+    }) })),
+    fields: 'userEnteredValue',
+  } });
+  return { tab, requests, rowCount, columnCount };
+}
+
+function readBrowserData(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
+function writeBrowserData(key, value) {
   try {
-    await saveNow();
-    dirty = false; setStatus('Saved');
-  } catch (e) {
-    setStatus('Save failed. Trying again soon.', true);
-    setTimeout(save, 5000);
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearBrowserList() {
+  try { localStorage.removeItem(BROWSER_LIST_KEY); } catch { /* Drive already has the copy. */ }
+}
+
+function saveBrowserList() {
+  browserSaveFailed = !writeBrowserData(BROWSER_LIST_KEY, state);
+  showStorageStatus();
+}
+
+function showStorageStatus() {
+  if (!started) setStatus('');
+  else if (browserSaveFailed) setStatus('This browser could not save your list.', true);
+  else setStatus('Saved in this browser');
+}
+
+function scheduleDriveSave(delay = 1200) {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveDrive();
+  }, delay);
+}
+
+async function saveDrive() {
+  if (!driveList || saving || editVersion === savedVersion) return;
+  const version = editVersion;
+  saving = true;
+  setStatus('Saving to Google Drive…');
+  try {
+    await writeDriveList(driveList, state);
+    savedVersion = version;
+    if (editVersion === savedVersion) setStatus('Saved in Google Drive');
+  } catch {
+    setStatus('Couldn’t save to Google Drive. Trying again soon.', true);
+    scheduleDriveSave(5000);
   } finally {
     saving = false;
-    if (saveAgain) { saveAgain = false; save(); }
+    if (editVersion !== savedVersion && !saveTimer) scheduleDriveSave();
   }
 }
 
 function changed(rerender = true) {
-  dirty = true; setStatus('Unsaved changes');
-  clearTimeout(saveTimer); saveTimer = setTimeout(save, 1200);
+  if (driveList) {
+    editVersion++;
+    setStatus('Waiting to save to Google Drive…');
+    scheduleDriveSave();
+  } else {
+    saveBrowserList();
+  }
   if (rerender) render();
 }
 
@@ -222,18 +380,23 @@ function setStatus(text, error = false) {
   $status.classList.toggle('error', error);
 }
 
-window.addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
+window.addEventListener('beforeunload', e => {
+  if (connecting || (driveList ? editVersion !== savedVersion : browserSaveFailed)) e.preventDefault();
+});
 
 /* ---------- Views ---------- */
 
+function renderAccount() {
+  $account.innerHTML = driveList
+    ? `<a href="${esc(driveList.url)}" target="_blank" rel="noopener">Open my spreadsheet</a>
+       <span class="who">${esc(driveList.email)}</span><button class="link" data-act="signout">Sign out</button>`
+    : CLIENT_ID ? `<button class="link" data-act="signin" ${connecting ? 'disabled' : ''}>Sign in with Google</button>` : '';
+}
+
 function render() {
-  const signedIn = demo || sheetId;
-  $account.innerHTML = signedIn
-    ? `${sheetUrl ? `<a href="${esc(sheetUrl)}" target="_blank" rel="noopener">Open my spreadsheet</a>` : '<span>Demo mode (saved in this browser)</span>'}
-       ${demo ? '' : `<span class="who">${esc(who)}</span><button class="link" data-act="signout">Sign out</button>`}`
-    : '';
-  document.getElementById('fab').hidden = !signedIn;
-  if (!signedIn) { $app.innerHTML = introView(); return; }
+  renderAccount();
+  $fab.hidden = !started;
+  if (!started) { $app.innerHTML = introView(); return; }
   const tabs = [['build', 'Build my list'], ['review', 'Review my list'], ['people', 'Check a crush']];
   $app.innerHTML = `<nav class="tabs" aria-label="Love List sections">${tabs.map(([id, label]) =>
     `<button ${view === id ? 'aria-current="page"' : ''} data-act="view" data-v="${id}">${label}</button>`).join('')}</nav>
@@ -242,15 +405,12 @@ function render() {
 }
 
 function introView() {
-  const ready = !!CLIENT_ID;
   return `<div class="intro">
     <div class="intro-hero">
       <div>
         <h1>Before the butterflies take over.</h1>
         <p class="lede">Make a private list of what you want in a partner. Come back to it when someone catches your eye.</p>
-        ${ready
-          ? '<p class="muted">The Love List uses your Google email to show which account you\'re using and saves your list in a spreadsheet in your Drive.</p><button class="primary" data-act="signin">Sign in with Google</button>'
-          : '<a class="primary" href="?demo">Try the demo</a>'}
+        <button class="primary" data-act="start">Start my list</button>
       </div>
       <div class="letter-art" aria-hidden="true">
         <div class="envelope"><div class="letter"><span>&#9825;</span></div></div>
@@ -261,17 +421,47 @@ function introView() {
       <li><strong>Review my list</strong> Look over your red flags, dealbreakers, and preferences.</li>
       <li><strong>Check a crush</strong> Use your list as you get to know someone.</li>
     </ol>
-    <p class="privacy">${ready
-      ? 'Your list is saved to a spreadsheet in your Google Drive.'
-      : 'The demo saves in this browser. Google Drive saving requires setup.'}</p>
+
   </div>`;
+}
+
+function showSignInPrompt() {
+  return CLIENT_ID && !driveList && !signInPrompt.dismissed && signInPrompt.steps.length >= PROMPT_AFTER;
+}
+
+function signInPromptView() {
+  const storage = browserSaveFailed ? 'This browser couldn’t save your changes.' : 'Your progress is saved in this browser.';
+  return `<aside class="sync-prompt" aria-labelledby="sync-title">
+    <h2 id="sync-title" tabindex="-1">Want to pick this up on another device?</h2>
+    <p>${storage} Signing in is optional. Connect Google to save your list to a spreadsheet in your Drive and open it on other devices.</p>
+    <div class="sync-actions">
+      <button class="primary" data-act="signin" aria-label="Save to Google Drive with Google sign-in">Save to Google Drive</button>
+      <button class="link" data-act="dismiss-signin">Keep going in this browser</button>
+    </div>
+  </aside>`;
+}
+
+function recordStep(id) {
+  if (!id || driveList || !CLIENT_ID || signInPrompt.dismissed || signInPrompt.steps.length >= PROMPT_AFTER) return false;
+  if (!signInPrompt.steps.includes(id)) {
+    signInPrompt.steps.push(id);
+    writeBrowserData(PROMPT_KEY, signInPrompt);
+  }
+  return showSignInPrompt();
+}
+
+function focusNextQuestion(promptJustShown) {
+  if (!promptJustShown) { focusQuestion(); return; }
+  const title = document.getElementById('sync-title');
+  title.focus({ preventScroll: true });
+  title.scrollIntoView({ block: 'start' });
 }
 
 function buildView() {
   const all = traits();
   const answered = all.filter(t => t.imp).length;
   const pos = Math.min(state.pos, QUESTIONS.length);
-  const progress = `<p class="muted progress-copy">${answered} of ${all.length} traits answered</p>
+  const progress = `${showSignInPrompt() ? signInPromptView() : ''}<p class="muted progress-copy">${answered} of ${all.length} traits answered</p>
     <progress class="progress" value="${answered}" max="${all.length}" aria-label="Traits answered"></progress>`;
   const jump = `<details class="categories"><summary>Jump to a category</summary>
     <div class="chips">${CATEGORIES.map(c => {
@@ -303,7 +493,7 @@ function buildView() {
         `<button class="choice ${k}${t.imp === k ? ' on' : ''}" data-act="choose" data-id="${q.id}" data-imp="${k}" aria-pressed="${t.imp === k}"><kbd aria-hidden="true">${i + 1}</kbd><span class="ic" aria-hidden="true">${ICON[k]}</span>${label}</button>`).join('')}</div>
       <div class="nav">
         <button class="link" data-act="goto" data-i="${pos - 1}" ${pos === 0 ? 'disabled' : ''}>← Back</button>
-        <button class="link" data-act="goto" data-i="${pos + 1}">Skip for now →</button>
+        <button class="link" data-act="goto" data-i="${pos + 1}" data-step="${q.id}">Skip for now →</button>
       </div>
     </div>${jump}`;
 }
@@ -422,10 +612,13 @@ function focusQuestion() {
   if (!card) return;
   card.focus({ preventScroll: true });
   const { top, bottom } = card.getBoundingClientRect();
-  if (top < 0 || bottom > window.innerHeight) card.scrollIntoView({ block: 'start' });
+  if (top < $header.getBoundingClientRect().bottom || bottom > window.innerHeight) card.scrollIntoView({ block: 'start' });
 }
 
 window.addEventListener('resize', () => sizeTraitFields());
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--header-height', `${$header.offsetHeight}px`);
+}).observe($header);
 document.fonts?.ready.then(() => sizeTraitFields());
 $app.addEventListener('toggle', e => {
   const group = e.target;
@@ -442,6 +635,19 @@ document.addEventListener('click', e => {
   if (!b || b.tagName === 'SELECT') return;
   const d = b.dataset;
   switch (d.act) {
+    case 'start':
+      started = true;
+      saveBrowserList();
+      render();
+      scrollTo(0, 0);
+      $app.querySelector('.question, .done')?.focus({ preventScroll: true });
+      break;
+    case 'dismiss-signin':
+      signInPrompt.dismissed = true;
+      writeBrowserData(PROMPT_KEY, signInPrompt);
+      render();
+      focusQuestion();
+      break;
     case 'signin': signIn(); break;
     case 'signout': signOut(); break;
     case 'view':
@@ -449,17 +655,21 @@ document.addEventListener('click', e => {
       $app.querySelector('.tabs [aria-current]').focus({ preventScroll: true });
       scrollTo(0, 0);
       break;
-    case 'goto':
+    case 'goto': {
       state.pos = Math.max(0, Math.min(+d.i, QUESTIONS.length));
+      const showPrompt = recordStep(d.step);
       changed();
-      focusQuestion();
+      focusNextQuestion(showPrompt);
       break;
-    case 'choose':
+    }
+    case 'choose': {
       setTrait(d.id, { imp: d.imp });
       state.pos = QUESTIONS.findIndex(q => q.id === d.id) + 1;
+      const showPrompt = recordStep(d.id);
       changed();
-      focusQuestion();
+      focusNextQuestion(showPrompt);
       break;
+    }
     case 'add-open': openAdd(); break;
     case 'add-close': $dialog.close(); break;
     case 'del-trait':
@@ -543,7 +753,7 @@ function toast(text) {
 }
 
 document.addEventListener('keydown', e => {
-  if (!(demo || sheetId) || $dialog.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  if (!started || connecting || $dialog.open || $listDialog.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
   if (e.key === '+') { e.preventDefault(); openAdd(); return; }
   if (view !== 'build') return;
   if (/^[1-3]$/.test(e.key)) document.querySelectorAll('[data-act="choose"]')[+e.key - 1]?.click();
@@ -551,7 +761,5 @@ document.addEventListener('keydown', e => {
 
 /* ---------- Start ---------- */
 
-if (demo) {
-  try { state = { ...newState(), ...JSON.parse(localStorage.getItem('theList.demo') || '{}') }; } catch { state = newState(); }
-}
+if (started) saveBrowserList();
 render();

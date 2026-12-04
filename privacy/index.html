@@ -42,6 +42,7 @@ h1 { margin: 0 0 6px; font-size: clamp(2rem, 6vw, 3.25rem); }
 h2 { margin: 26px 0 6px; font-size: 1.3rem; }
 p { margin: 0 0 12px; }
 p:last-child { margin-bottom: 0; }
+.support { margin-top: 24px; overflow-wrap: anywhere; }
 .updated { color: var(--muted); font-size: .9rem; margin-bottom: 14px; }
 ul { margin: 0; padding-left: 1.25rem; }
 li + li { margin-top: 8px; }
@@ -57,7 +58,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 <main>
   <h1>Privacy policy</h1>
   <p class="updated">Updated <time datetime="2026-12-03">December 3, 2026</time></p>
-  <p>The Love List helps you make a private dating checklist. With Google sign-in, your list lives in your Google Drive. In demo mode, it stays in the browser you use.</p>
+  <p>The Love List helps you make a private dating checklist. With Google sign-in, your list lives in your Google Drive. If you skip signing in, it stays in the browser you use.</p>
 
   <h2>What Google sign-in gives the app access to</h2>
   <p>When you give permission, The Love List reads your Google account email address to show which account you’re using. It uses Google Drive and Google Sheets to create, find, open, and update your Love List spreadsheet.</p>
@@ -65,8 +66,8 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
   <h2>What the app saves</h2>
   <p>Your spreadsheet contains your answers, custom traits, the names or nicknames you enter, ratings, and notes. It also holds your questionnaire progress so you can continue later. Anyone you give access to the spreadsheet can see its contents.</p>
-  <p>Your browser communicates directly with Google over an encrypted connection. The Love List has no separate server database for your email or list. It keeps your Google access token in the open page and saves a sign-in reminder in your browser.</p>
-  <p>In demo mode, the app saves the same list details in your browser’s local storage. It does not send those details to Google or sync them between devices.</p>
+  <p>Your browser communicates directly with Google over an encrypted connection. The Love List has no separate server database for your email or list. It keeps your Google access token in the open page.</p>
+  <p>Before you connect Google, the app saves your list in your browser’s local storage. The app sends your list details to Google Drive when you connect a new Drive list or choose to combine the browser list with an existing Drive list.</p>
 
   <h2>How the app uses and shares data</h2>
   <p>The Love List uses your Google data to identify your account and save or reopen your list. The app does not sell your data or share your list with advertisers or other services. The main app page loads fonts and the sign-in library from Google, which receives the browser requests for those resources. <a href="https://policies.google.com/privacy">Google’s privacy policy</a> explains how Google handles your information.</p>
@@ -77,8 +78,9 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   <ul>
     <li><strong>Google Drive.</strong> Your list stays in your Drive until you delete it. To remove it, move the spreadsheet to Trash and delete it from Trash if you want to remove it permanently.</li>
     <li><strong>Google account access.</strong> Use <a href="https://myaccount.google.com/connections">your Google Account’s third-party connections</a> to remove The Love List’s access. Disconnecting leaves your spreadsheet in Drive.</li>
-    <li><strong>Demo and browser data.</strong> Clear this site’s data in your browser settings to remove the demo list and sign-in reminder from that browser.</li>
+    <li><strong>Browser data.</strong> Clear this site’s data in your browser settings to remove your browser list and sign-in prompt preferences.</li>
   </ul>
+  <p class="support">Questions about privacy? Email <a href="mailto:hello@dragonmistforge.com">hello@dragonmistforge.com</a>.</p>
 </main>
 </body>
 </html>
