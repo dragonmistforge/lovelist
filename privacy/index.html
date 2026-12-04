@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy | The Love List</title>
+<meta name="description" content="How The Love List uses your Google account and saves your list, and how to delete your data.">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f9eef1;
+  --surface: #fffaf8;
+  --ink: #381a29;
+  --muted: #71505f;
+  --line: #dfc8d0;
+  --accent: #911d4a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #22141d;
+    --surface: #2e1d28;
+    --ink: #ffedf5;
+    --muted: #d2afbf;
+    --line: #684856;
+    --accent: #ff9ebe;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.65 system-ui, sans-serif; }
+header, main { width: min(100% - 2rem, 48rem); margin-inline: auto; }
+header { padding-block: 12px 4px; }
+main {
+  padding: clamp(20px, 5vw, 48px);
+  margin-block: 8px 32px;
+  border: 1px solid var(--line);
+  border-radius: 24px 24px 24px 7px;
+  background: var(--surface);
+}
+h1, h2 { font-family: Georgia, serif; line-height: 1.2; }
+h1 { margin: 0 0 6px; font-size: clamp(2rem, 6vw, 3.25rem); }
+h2 { margin: 26px 0 6px; font-size: 1.3rem; }
+p { margin: 0 0 12px; }
+p:last-child { margin-bottom: 0; }
+.updated { color: var(--muted); font-size: .9rem; margin-bottom: 14px; }
+ul { margin: 0; padding-left: 1.25rem; }
+li + li { margin-top: 8px; }
+a { color: var(--accent); text-underline-offset: .18em; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.back { display: inline-flex; align-items: center; min-height: 44px; font-weight: 650; }
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="../">Back to The Love List</a>
+</header>
+<main>
+  <h1>Privacy policy</h1>
+  <p class="updated">Updated <time datetime="2026-12-03">December 3, 2026</time></p>
+  <p>The Love List helps you make a private dating checklist. With Google sign-in, your list lives in your Google Drive. In demo mode, it stays in the browser you use.</p>
+
+  <h2>What Google sign-in gives the app access to</h2>
+  <p>When you give permission, The Love List reads your Google account email address to show which account you’re using. It uses Google Drive and Google Sheets to create, find, open, and update your Love List spreadsheet.</p>
+  <p>The app asks for Google’s per-file Drive permission. It uses that permission for your Love List spreadsheet and has no general access to your Drive.</p>
+
+  <h2>What the app saves</h2>
+  <p>Your spreadsheet contains your answers, custom traits, the names or nicknames you enter, ratings, and notes. It also holds your questionnaire progress so you can continue later. Anyone you give access to the spreadsheet can see its contents.</p>
+  <p>Your browser communicates directly with Google over an encrypted connection. The Love List has no separate server database for your email or list. It keeps your Google access token in the open page and saves a sign-in reminder in your browser.</p>
+  <p>In demo mode, the app saves the same list details in your browser’s local storage. It does not send those details to Google or sync them between devices.</p>
+
+  <h2>How the app uses and shares data</h2>
+  <p>The Love List uses your Google data to identify your account and save or reopen your list. The app does not sell your data or share your list with advertisers or other services. The main app page loads fonts and the sign-in library from Google, which receives the browser requests for those resources. <a href="https://policies.google.com/privacy">Google’s privacy policy</a> explains how Google handles your information.</p>
+  <p>Cloudflare hosts the site and processes web requests to deliver and protect it. This can include your IP address and the pages you request.</p>
+  <p>The Love List follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</p>
+
+  <h2>How to remove your data or disconnect Google</h2>
+  <ul>
+    <li><strong>Google Drive.</strong> Your list stays in your Drive until you delete it. To remove it, move the spreadsheet to Trash and delete it from Trash if you want to remove it permanently.</li>
+    <li><strong>Google account access.</strong> Use <a href="https://myaccount.google.com/connections">your Google Account’s third-party connections</a> to remove The Love List’s access. Disconnecting leaves your spreadsheet in Drive.</li>
+    <li><strong>Demo and browser data.</strong> Clear this site’s data in your browser settings to remove the demo list and sign-in reminder from that browser.</li>
+  </ul>
+</main>
+</body>
+</html>
