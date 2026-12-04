@@ -148,17 +148,46 @@ button:disabled { cursor: default; }
 .envelope::after {
   content: '';
   position: absolute;
+  z-index: 2;
   inset: 0;
   border-radius: inherit;
   background: linear-gradient(145deg, #cc6485 50%, #ba4d72 50%);
   clip-path: polygon(0 0, 50% 56%, 100% 0, 100% 100%, 0 100%);
 }
+.envelope-flap {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 auto;
+  height: 62%;
+  border-radius: 10px 10px 0 0;
+  background: #d37793;
+  clip-path: polygon(0 0, 100% 0, 100% 6%, 50% 100%, 0 6%);
+  transform-origin: center top;
+}
+.envelope-seal {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  top: 53%;
+  left: 50%;
+  width: 19%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #8a2148;
+  color: #fff4f4;
+  box-shadow: 0 2px 5px #47182c42;
+  font: 500 clamp(17px, 4.5vw, 38px)/1 Georgia, serif;
+  transform: translate(-50%, -50%);
+}
 .letter {
   display: grid;
   place-items: center;
   position: absolute;
+  visibility: hidden;
+  z-index: 1;
   left: 12%;
-  bottom: 34%;
+  bottom: 8%;
   width: 77%;
   height: 97%;
   border-radius: 9px;
@@ -168,6 +197,24 @@ button:disabled { cursor: default; }
   transform: rotate(7deg);
 }
 .letter span { transform: translateY(-12%); }
+@media (prefers-reduced-motion: no-preference) {
+  .letter-art.opening .envelope-seal { animation: release-seal 220ms ease-out both; }
+  .letter-art.opening .envelope-flap { animation: lift-flap 390ms 90ms ease-in-out both; }
+  .letter-art.opening .letter { animation: lift-letter 410ms 230ms ease-out both; }
+  @keyframes release-seal {
+    to { opacity: 0; transform: translate(-50%, -55%) scale(.7); }
+  }
+  @keyframes lift-flap {
+    from { transform: perspective(450px) rotateX(0); }
+    50% { transform: perspective(450px) rotateX(90deg); z-index: 3; }
+    51% { z-index: 0; }
+    to { transform: perspective(450px) rotateX(165deg); z-index: 0; }
+  }
+  @keyframes lift-letter {
+    from { visibility: visible; transform: translateY(0) rotate(2deg); }
+    to { visibility: visible; transform: translateY(-48%) rotate(7deg); }
+  }
+}
 .steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

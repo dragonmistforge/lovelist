@@ -27,6 +27,7 @@ let started = Boolean(state) || new URLSearchParams(location.search).has('demo')
 state ??= newState();
 const signInPrompt = readBrowserData(PROMPT_KEY) ?? { steps: [], dismissed: false };
 let view = 'build', personId = null;
+let openingLetter = false;
 const reviewGroups = new Map();
 let saveTimer = null, saving = false, editVersion = 0, savedVersion = 0;
 let browserSaveFailed = false;
@@ -120,7 +121,7 @@ const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 
 async function signIn() {
-  if (connecting || driveList) return;
+  if (connecting || driveList || openingLetter) return;
   if (!initGoogle()) {
     setStatus('Google sign-in is unavailable right now. You can keep using this browser.', true);
     return;
@@ -327,9 +328,9 @@ function clearBrowserList() {
   try { localStorage.removeItem(BROWSER_LIST_KEY); } catch { /* Drive already has the copy. */ }
 }
 
-function saveBrowserList() {
+function saveBrowserList(announce = true) {
   browserSaveFailed = !writeBrowserData(BROWSER_LIST_KEY, state);
-  showStorageStatus();
+  if (announce) showStorageStatus();
 }
 
 function showStorageStatus() {
@@ -390,7 +391,7 @@ function renderAccount() {
   $account.innerHTML = driveList
     ? `<a href="${esc(driveList.url)}" target="_blank" rel="noopener">Open my spreadsheet</a>
        <span class="who">${esc(driveList.email)}</span><button class="link" data-act="signout">Sign out</button>`
-    : CLIENT_ID ? `<button class="link" data-act="signin" ${connecting ? 'disabled' : ''}>Sign in with Google</button>` : '';
+    : CLIENT_ID ? `<button class="link" data-act="signin" ${connecting || openingLetter ? 'disabled' : ''}>Sign in with Google</button>` : '';
 }
 
 function render() {
@@ -413,7 +414,11 @@ function introView() {
         <button class="primary" data-act="start">Start my list</button>
       </div>
       <div class="letter-art" aria-hidden="true">
-        <div class="envelope"><div class="letter"><span>&#9825;</span></div></div>
+        <div class="envelope">
+          <div class="letter"><span>&#9825;</span></div>
+          <div class="envelope-flap"></div>
+          <span class="envelope-seal">&#9825;</span>
+        </div>
       </div>
     </div>
     <ol class="steps">
@@ -523,7 +528,7 @@ function reviewView() {
       return ts.length ? `<h3>${esc(c.name)}</h3><ul class="rows">${ts.map(traitRow).join('')}</ul>` : '';
     }).join('') || '<p class="muted">None yet.</p>'}</details>`;
   return `
-    <h1 class="section-title">Review my list</h1>
+    <h1 class="section-title">A love note to your future self</h1>
     ${group(flags, '⚑ Red flags')}
     ${group(deals, 'Dealbreakers')}
     ${must.length > MUST_WARN ? `<p class="note">You have ${must.length} must-haves, not counting red flags and dealbreakers. That's a lot. Hinge's relationship scientist warns that a long list of must-haves can rule out great partners. Could some of these be nice-to-haves?</p>` : ''}
@@ -540,7 +545,7 @@ function peopleView() {
   if (p) return personView(p);
   return `
     <div class="card">
-      <h2>Who's caught your eye?</h2>
+      <h2>Who keeps crossing your mind?</h2>
       <form class="add" data-form="add-person">
         <label>Name or nickname<input name="name" required pattern=".*[^\\s].*" autocomplete="off"></label>
         <button class="primary">Add a crush</button>
@@ -630,18 +635,36 @@ $app.addEventListener('toggle', e => {
 
 /* ---------- Events ---------- */
 
+async function startList(button) {
+  if (started || connecting) return;
+  started = true;
+  openingLetter = true;
+  button.setAttribute('aria-disabled', 'true');
+  saveBrowserList(false);
+  renderAccount();
+
+  const art = $app.querySelector('.letter-art');
+  if (art?.getAnimations && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (art.getBoundingClientRect().bottom > window.innerHeight) art.scrollIntoView({ block: 'nearest' });
+    art.classList.add('opening');
+    const animations = art.getAnimations({ subtree: true });
+    await Promise.allSettled(animations.map(animation => animation.finished));
+  }
+
+  openingLetter = false;
+  showStorageStatus();
+  render();
+  scrollTo(0, 0);
+  $app.querySelector('.question, .done')?.focus({ preventScroll: true });
+}
+
+
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b || b.tagName === 'SELECT') return;
   const d = b.dataset;
   switch (d.act) {
-    case 'start':
-      started = true;
-      saveBrowserList();
-      render();
-      scrollTo(0, 0);
-      $app.querySelector('.question, .done')?.focus({ preventScroll: true });
-      break;
+    case 'start': startList(b); break;
     case 'dismiss-signin':
       signInPrompt.dismissed = true;
       writeBrowserData(PROMPT_KEY, signInPrompt);
@@ -753,7 +776,7 @@ function toast(text) {
 }
 
 document.addEventListener('keydown', e => {
-  if (!started || connecting || $dialog.open || $listDialog.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  if (!started || connecting || openingLetter || $dialog.open || $listDialog.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
   if (e.key === '+') { e.preventDefault(); openAdd(); return; }
   if (view !== 'build') return;
   if (/^[1-3]$/.test(e.key)) document.querySelectorAll('[data-act="choose"]')[+e.key - 1]?.click();
