@@ -558,7 +558,7 @@ function peopleView() {
         ${personMetrics(s)}
         <span class="badge ${v.cls}">${v.text}</span>
       </li>`;
-    }).join('')}</ul>` : '<p class="muted">Add someone you&#8217;re getting to know to check them against your list.</p>'}`;
+    }).join('')}</ul>` : '<p class="muted">See how a new crush or an old flame stacks up against your list.</p>'}`;
 }
 
 function personMetrics(s, detailed = false) {
