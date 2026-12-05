@@ -276,6 +276,17 @@ button:disabled { cursor: default; }
   box-shadow: var(--shadow);
 }
 .card h2:first-child { margin-top: 0; }
+.children-choices {
+  border: 0;
+  padding: 0;
+  margin: 0 0 16px;
+  min-width: 0;
+}
+.children-choices legend { padding: 0; font: 650 clamp(1.35rem, 4vw, 2rem)/1.25 var(--display); }
+.children-choices .choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr)); }
+.trait-label { display: inline-block; margin-bottom: 5px; color: var(--muted); font-size: .875rem; }
+.style-condition { display: block; margin-top: 5px; color: var(--muted); overflow-wrap: anywhere; font-size: .875rem; }
+.condition-trait { margin: 0; color: var(--muted); }
 .card .cat { margin: 0 0 10px; font-size: .9rem; color: var(--accent); font-weight: 600; }
 .trait, .row textarea {
   display: block;
@@ -503,9 +514,24 @@ dialog input, dialog select { display: block; width: 100%; margin-top: 4px; font
     <label>Category <select name="cat"></select></label>
     <label>How important?
       <select name="imp"></select></label>
+    <label hidden>What would make this work for you?
+      <input name="condition" pattern=".*[^\s].*" disabled></label>
     <div class="row-btns">
       <button type="button" class="link" data-act="add-close">Cancel</button>
       <button class="primary">Add to my list</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="condition-dialog" aria-labelledby="condition-title">
+  <form data-form="style-condition">
+    <h2 id="condition-title">What would make this work for you?</h2>
+    <p class="condition-trait"></p>
+    <label>My condition
+      <input name="condition" required pattern=".*[^\s].*" placeholder="For example, we agree when to come back to the conversation" autofocus>
+    </label>
+    <div class="row-btns">
+      <button class="link" type="button" data-act="condition-close">Cancel</button>
+      <button class="primary">Save condition</button>
     </div>
   </form>
 </dialog>

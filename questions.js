@@ -4,10 +4,11 @@
 //   flag – red flags, worded in reverse, on by default. Seeing one is a warning on its own.
 //   deal – practical dealbreakers: facts you can check early, pass or fail.
 //   pref – preferences, scored as a percentage.
+//   style – approaches to disagreement, with room to describe what makes one work.
 // "(long-term)" marks traits you usually can't judge for months.
 const CATEGORIES = [
   { id: 'flags', name: 'Red flags', kind: 'flag' },
-  { id: 'basics', name: 'Practical dealbreakers', kind: 'deal' },
+  { id: 'basics', name: 'Practical compatibility', kind: 'deal' },
   { id: 'attraction', name: 'Attraction', kind: 'pref' },
   { id: 'intimacy', name: 'Intimacy', kind: 'pref' },
   { id: 'mind', name: 'Mind and conversation', kind: 'pref' },
@@ -18,6 +19,7 @@ const CATEGORIES = [
   { id: 'social', name: 'Friends and family', kind: 'pref' },
   { id: 'fun', name: 'Fun and shared life', kind: 'pref' },
   { id: 'future', name: 'The future', kind: 'pref' },
+  { id: 'conflict-styles', name: 'Conflict styles', kind: 'style' },
 ];
 
 const QUESTIONS = [
@@ -33,12 +35,31 @@ const QUESTIONS = [
   { id: 'rf-flaky', cat: 'flags', t: 'Often cancels plans or breaks promises' },
   { id: 'rf-rush', cat: 'flags', t: 'Pushes to get serious very fast', h: 'Over-the-top attention and talk of forever in the first weeks (love bombing) can be a way to gain control.' },
 
-  { id: 'age', cat: 'basics', t: 'Is between ___ and ___ years old', h: 'Fill in your age range, or mark it "Doesn\'t matter".' },
+  { id: 'age', cat: 'basics', t: 'Is between ___ and ___ years old', h: 'Fill in your age range, or choose "Leave off my list".' },
   { id: 'distance', cat: 'basics', t: 'Lives close enough to see often (within ___ miles)' },
   { id: 'rel-goal', cat: 'basics', t: 'Wants the same kind of relationship I want', h: 'For example: long-term, casual, monogamous, open.' },
   { id: 'marriage', cat: 'basics', t: 'Wants the same thing I want about marriage' },
-  { id: 'kids-want', cat: 'basics', t: 'Wants the same thing I want about having children', h: 'Hinge\'s relationship scientist calls this a classic true dealbreaker: there is no halfway.' },
-  { id: 'kids-have', cat: 'basics', t: 'Their current children (if any) fit my life', h: 'Think about ages, custody schedules, and how involved you would be.' },
+  {
+    id: 'kids-want', cat: 'basics', t: 'Has compatible plans for having or adopting children',
+    prompt: 'Do you want to have or adopt children in the future?',
+    h: 'If you already have kids, think about whether you want more. Dating someone who already has kids is a separate question.',
+    options: {
+      yes: { label: 'Yes', trait: 'Wants to have or adopt children in the future' },
+      no: { label: 'No', trait: 'Doesn’t want to have or adopt children in the future' },
+      deciding: { label: 'Still deciding', trait: 'Is comfortable giving me time to decide whether I want to have or adopt children' },
+      either: { label: 'Open either way', trait: 'Has plans for having children that I’m comfortable with' },
+    },
+  },
+  {
+    id: 'kids-have', cat: 'basics', t: 'Their situation with any children they already have works for me',
+    prompt: 'Are you open to dating someone who already has children?',
+    h: 'If it depends, you can spell out what matters, such as the kids’ ages, custody schedules, or how involved you’d be.',
+    options: {
+      yes: { label: 'Yes', trait: 'I’m comfortable with their family situation, including any children they already have' },
+      no: { label: 'No', trait: 'Doesn’t already have children' },
+      depends: { label: 'It depends', trait: 'Their situation with any children they already have works for me' },
+    },
+  },
   { id: 'smoking', cat: 'basics', t: 'Doesn\'t smoke or vape' },
   { id: 'drinking', cat: 'basics', t: 'Drinks about as much (or as little) as I do' },
   { id: 'drugs', cat: 'basics', t: 'Their view on cannabis and other drugs fits with mine' },
@@ -125,4 +146,9 @@ const QUESTIONS = [
   { id: 'live-together', cat: 'future', t: 'Wants the same thing I want about living together' },
   { id: 'retirement', cat: 'future', t: 'Has similar long-term money and retirement goals' },
   { id: 'growth', cat: 'future', t: 'Keeps growing as a person (long-term)' },
+
+  // Append new questions so existing users resume at the same question.
+  { id: 'conflict-talk-now', cat: 'conflict-styles', t: 'Talks things through as soon as we disagree', h: 'For example, talking right away might work if you both feel calm enough to listen.' },
+  { id: 'conflict-pause', cat: 'conflict-styles', t: 'Takes a break before coming back to the conversation', h: 'For example, a break might work if you agree when to come back to the conversation.' },
+  { id: 'conflict-write', cat: 'conflict-styles', t: 'Writes down what they want to say before we talk', h: 'For example, writing first might work if you still make time to talk afterward.' },
 ];

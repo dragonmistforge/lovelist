@@ -5,15 +5,18 @@ const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const APP_KEY = 'theListApp';
 const TAB_LIST = 'My Love List';
 const TAB_DATA = 'App data';
+const IMPORTANCE = { must: 'Must have', nice: 'Nice to have', skip: 'Leave off my list' };
 const IMP = {
-  flag: { flag: 'Red flag for me', skip: 'Doesn\'t bother me' },
-  deal: { must: 'Dealbreaker', nice: 'Nice to have', skip: 'Doesn\'t matter' },
-  pref: { must: 'Must have', nice: 'Nice to have', skip: 'Doesn\'t matter' },
+  flag: { flag: 'Keep as a red flag', skip: IMPORTANCE.skip },
+  deal: IMPORTANCE,
+  pref: IMPORTANCE,
+  style: { works: 'Works for me', conditional: 'Works for me if…', hard: 'Hard for me', skip: IMPORTANCE.skip },
 };
-const ICON = { flag: '⚑', must: '♥', nice: '♡', skip: '·' };
+const ICON = { works: '♡', conditional: '◇', hard: '·', flag: '⚑', must: '♥', nice: '♡', skip: '·' };
 const RATE = { y: 'Yes', n: 'No', u: 'Not sure yet' };
 // For a red flag, "y" means the good outcome (not seen) so scoring stays the same everywhere.
 const FLAG_RATE = { y: 'Not seen', n: 'Seen it', u: 'Too early to tell' };
+const STYLE_RATE = { y: 'Fits my needs', n: 'Hard for me', u: 'Too early to tell' };
 const MUST_WARN = 15;
 const REFLECTION_PROMPTS = {
   again: 'What would you want again?',
@@ -26,6 +29,23 @@ const PROMPT_KEY = 'theList.signInPrompt';
 const PROMPT_AFTER = 4;
 const QUICK_IDS = ['listens', 'rel-goal', 'attracted-to', 'rf-boundaries', 'kids-want', 'discuss'];
 const QUICK_QUESTIONS = QUICK_IDS.map(id => QUESTIONS.find(question => question.id === id));
+const QUESTIONS_BY_CATEGORY = new Map(CATEGORIES.map(cat => [cat.id, QUESTIONS.filter(q => q.cat === cat.id)]));
+const MIXED_QUESTIONS = mixQuestionGroups();
+
+function mixQuestionGroups() {
+  const groups = [...QUESTIONS_BY_CATEGORY.values()];
+  // Keep the first red flag a few questions in, then take one from each group per round.
+  groups.splice(3, 0, groups.shift());
+  const rounds = Math.max(...groups.map(group => group.length));
+  const mixed = [];
+  for (let i = 0; i < rounds; i++) {
+    for (const group of groups) {
+      if (group[i]) mixed.push(group[i]);
+    }
+  }
+  return mixed;
+}
+
 
 let token = null, tokenClient = null, driveList = null, connecting = false;
 let state = readBrowserData(BROWSER_LIST_KEY);
@@ -47,14 +67,23 @@ const $fab = document.getElementById('fab');
 const $story = document.getElementById('origin-story');
 const $header = document.querySelector('header');
 const $listDialog = document.getElementById('existing-list-dialog');
+const $conditionDialog = document.getElementById('condition-dialog');
 
 function newState() {
-  return { version: 1, questionSet: 'quick', quickPos: 0, pos: 0, answers: {}, custom: [], people: [] };
+  return {
+    version: 1, questionSet: 'quick', quickPos: 0, mixedQuestion: MIXED_QUESTIONS[0].id,
+    categoryId: null, categoryQuestion: null, answers: {}, custom: [], people: [],
+  };
 }
 
 function restoreList(list) {
-  // Older lists were already working through the full questionnaire.
-  return { ...newState(), questionSet: 'full', ...list };
+  const { pos, ...saved } = list;
+  const restored = { ...newState(), questionSet: 'full', ...saved };
+  // The old full questionnaire saved an index in the category-by-category order.
+  if (!Object.hasOwn(saved, 'mixedQuestion') && pos > 0) {
+    restored.mixedQuestion = QUESTIONS[pos]?.id ?? null;
+  }
+  return restored;
 }
 
 function esc(s) {
@@ -71,17 +100,35 @@ function traits(snapshot = state) {
   for (const c of CATEGORIES) {
     for (const q of QUESTIONS) if (q.cat === c.id) {
       const a = snapshot.answers[q.id] || {};
-      out.push({ id: q.id, cat: c.id, kind: c.kind, text: a.text ?? q.t, imp: a.imp ?? (c.kind === 'flag' ? 'flag' : undefined), hint: q.h });
+      out.push({
+        id: q.id, cat: c.id, kind: c.kind, hint: q.h, condition: a.condition, childChoice: a.childChoice,
+        text: a.text ?? q.options?.[a.childChoice]?.trait ?? q.t,
+        imp: a.imp ?? (c.kind === 'flag' ? 'flag' : undefined),
+      });
     }
     for (const t of snapshot.custom) if (t.cat === c.id) out.push({ ...t, kind: c.kind, custom: true });
   }
   return out;
 }
-function chosen(snapshot = state) { return traits(snapshot).filter(t => t.imp === 'must' || t.imp === 'nice' || t.imp === 'flag'); }
-function bucket(t) { return t.imp === 'flag' ? 'flag' : t.imp === 'nice' ? 'nice' : t.kind === 'deal' ? 'deal' : 'must'; }
+function chosen(snapshot = state) {
+  return traits(snapshot).filter(t => t.imp && t.imp !== 'skip');
+}
+
+function bucket(t) {
+  if (t.kind === 'style') return 'style';
+  if (t.imp === 'flag' || t.imp === 'nice') return t.imp;
+  return t.kind === 'deal' ? 'deal' : 'must';
+}
+
+function preferenceLabel(t) {
+  const label = IMP[t.kind][t.imp];
+  return t.imp === 'conditional' && t.condition ? `${label} ${t.condition}` : label;
+}
+
 function rating(p, t) { return p.ratings[t.id] ?? 'u'; }
 function rateLabels(t) {
   if (t.kind === 'flag') return FLAG_RATE;
+  if (t.kind === 'style') return STYLE_RATE;
   return t.text.endsWith('(long-term)') ? { ...RATE, u: 'Too early to tell' } : RATE;
 }
 
@@ -93,7 +140,7 @@ function setTrait(id, patch) {
 
 function score(p, snapshot = state) {
   const s = {};
-  for (const b of ['flag', 'deal', 'must', 'nice']) s[b] = { y: 0, n: 0, u: 0, total: 0 };
+  for (const b of ['flag', 'deal', 'must', 'nice', 'style']) s[b] = { y: 0, n: 0, u: 0, total: 0 };
   for (const t of chosen(snapshot)) {
     const b = s[bucket(t)];
     b[rating(p, t)]++; b.total++;
@@ -109,7 +156,7 @@ function pct(part) {
 function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
 function verdict(s) {
   if (s.flag.n) return { cls: 'bad', text: `⚑ ${plural(s.flag.n, 'red flag')} seen` };
-  if (s.deal.n) return { cls: 'bad', text: `Fails ${plural(s.deal.n, 'dealbreaker')}` };
+  if (s.deal.n) return { cls: 'bad', text: `Missing ${plural(s.deal.n, 'practical must-have')}` };
   if (s.must.n) return { cls: 'bad', text: `Missing ${plural(s.must.n, 'must-have')}` };
   if (s.deal.u || s.must.u || (!s.deal.total && !s.must.total)) {
     return { cls: 'wait', text: 'Still getting to know them' };
@@ -226,7 +273,8 @@ function driveListFrom(meta, email) {
 }
 
 function hasProgress(list) {
-  return list.pos > 0 || list.quickPos > 0 || Object.keys(list.answers).length > 0 || list.custom.length > 0 || list.people.length > 0;
+  return list.quickPos > 0 || list.mixedQuestion !== MIXED_QUESTIONS[0].id
+    || list.questionSet === 'category' || Object.keys(list.answers).length > 0 || list.custom.length > 0 || list.people.length > 0;
 }
 
 function chooseList() {
@@ -246,7 +294,8 @@ function combineLists(saved, browser) {
   const savedPeople = new Set(saved.people.map(person => person.id));
   return {
     ...saved,
-    pos: Math.max(saved.pos, browser.pos),
+    mixedQuestion: positionOf(MIXED_QUESTIONS, browser.mixedQuestion) > positionOf(MIXED_QUESTIONS, saved.mixedQuestion)
+      ? browser.mixedQuestion : saved.mixedQuestion,
     quickPos: Math.max(saved.quickPos, browser.quickPos),
     answers,
     custom: [...saved.custom, ...browser.custom.filter(trait => !savedTraits.has(trait.id))],
@@ -283,7 +332,7 @@ function listRows(snapshot) {
     const ts = selected.filter(t => t.cat === c.id);
     if (!ts.length) continue;
     rows.push([c.name]);
-    for (const t of ts) rows.push([t.text, c.name, IMP[t.kind][t.imp], ...people.map(p => {
+    for (const t of ts) rows.push([t.text, c.name, preferenceLabel(t), ...people.map(p => {
       const v = rating(p, t);
       return v === 'u' ? '' : rateLabels(t)[v];
     })]);
@@ -292,11 +341,11 @@ function listRows(snapshot) {
   rows.push([]);
   rows.push(['Red flags seen', '', '', ...scores.map(s => s.flag.n)]);
   rows.push(['Red flags checked', '', '', ...scores.map(s => `${checked(s.flag)} of ${s.flag.total}`)]);
-  rows.push(['Dealbreakers failed', '', '', ...scores.map(s => s.deal.n)]);
-  rows.push(['Must-haves met (of those checked)', '', '', ...scores.map(s => pct(s.must))]);
-  rows.push(['Must-haves checked', '', '', ...scores.map(s => `${checked(s.must)} of ${s.must.total}`)]);
+  rows.push(['Practical must-haves missing', '', '', ...scores.map(s => s.deal.n)]);
+  rows.push(['Other must-haves met (of those checked)', '', '', ...scores.map(s => pct(s.must))]);
+  rows.push(['Other must-haves checked', '', '', ...scores.map(s => `${checked(s.must)} of ${s.must.total}`)]);
   rows.push(['Nice-to-haves met (of those checked)', '', '', ...scores.map(s => pct(s.nice))]);
-  rows.push(['Must-haves missing', '', '', ...scores.map(s => s.must.n)]);
+  rows.push(['Other must-haves missing', '', '', ...scores.map(s => s.must.n)]);
   rows.push(['Notes', '', '', ...people.map(p => p.notes || '')]);
   const observed = traits(snapshot).filter(t => people.some(p => p.observations?.[t.id]?.trim()));
   if (observed.length) {
@@ -465,7 +514,7 @@ function introView() {
     </div>
     <ol class="steps">
       <li><strong>Build my list</strong> Start with suggested traits and add your own.</li>
-      <li><strong>Review my list</strong> Look over your red flags, dealbreakers, and preferences.</li>
+      <li><strong>Review my list</strong> Look over your red flags, must-haves, and preferences.</li>
       <li><strong>Check a crush</strong> Use your list as you get to know someone.</li>
     </ol>
 
@@ -505,45 +554,58 @@ function focusNextQuestion(promptJustShown) {
 }
 
 function questionList() {
-  return state.questionSet === 'quick' ? QUICK_QUESTIONS : QUESTIONS;
+  if (state.questionSet === 'quick') return QUICK_QUESTIONS;
+  if (state.questionSet === 'category') return QUESTIONS_BY_CATEGORY.get(state.categoryId);
+  return MIXED_QUESTIONS;
+}
+
+function positionOf(questions, id) {
+  if (id === null) return questions.length;
+  return Math.max(0, questions.findIndex(q => q.id === id));
 }
 
 function questionPosition() {
-  return state.questionSet === 'quick' ? state.quickPos : state.pos;
+  if (state.questionSet === 'quick') return state.quickPos;
+  if (state.questionSet === 'category') return positionOf(questionList(), state.categoryQuestion);
+  return positionOf(MIXED_QUESTIONS, state.mixedQuestion);
 }
 
 function setQuestionPosition(position) {
-  const bounded = Math.max(0, Math.min(position, questionList().length));
+  const questions = questionList();
+  const bounded = Math.max(0, Math.min(position, questions.length));
   if (state.questionSet === 'quick') state.quickPos = bounded;
-  else state.pos = bounded;
+  else if (state.questionSet === 'category') state.categoryQuestion = questions[bounded]?.id ?? null;
+  else state.mixedQuestion = questions[bounded]?.id ?? null;
 }
 
 function buildView() {
   const quick = state.questionSet === 'quick';
+  const inCategory = state.questionSet === 'category';
   const questions = questionList();
   const all = traits();
-  const answered = questions.filter(q => state.answers[q.id]?.imp).length
-    + (quick ? 0 : state.custom.filter(t => t.imp).length);
-  const total = questions.length + (quick ? 0 : state.custom.length);
+  const customs = quick ? [] : state.custom.filter(t => !inCategory || t.cat === state.categoryId);
+  const answered = questions.filter(q => state.answers[q.id]?.imp).length + customs.filter(t => t.imp).length;
+  const total = questions.length + customs.length;
   const pos = Math.min(questionPosition(), questions.length);
+  const viewLabel = quick ? 'Quick start' : inCategory ? catName(state.categoryId) : 'Full questionnaire';
   const progress = `${showSignInPrompt() ? signInPromptView() : ''}<p class="muted progress-copy">
-    <span>${quick ? 'Quick start' : 'Full questionnaire'}</span>
+    <span>${esc(viewLabel)}</span>
     <span>${answered} of ${total} traits answered</span></p>
     <progress class="progress" value="${answered}" max="${total}" aria-label="Traits answered"></progress>`;
   const jump = quick
     ? '<button class="link" data-act="question-set" data-set="full">Browse all categories</button>'
     : `<details class="categories"><summary>Jump to a category</summary>
         <div class="chips">${CATEGORIES.map(c => {
-          const first = QUESTIONS.findIndex(q => q.cat === c.id);
-          const current = QUESTIONS[pos]?.cat === c.id;
-          return `<button class="chip" ${current ? 'aria-current="true"' : ''} data-act="goto" data-i="${first}">${esc(c.name)}</button>`;
+          const current = inCategory && state.categoryId === c.id;
+          return `<button class="chip" ${current ? 'aria-current="true"' : ''} data-act="question-category" data-cat="${c.id}">${esc(c.name)}</button>`;
         }).join('')}</div></details>
-        <button class="link" data-act="question-set" data-set="quick">Go to quick start</button>`;
+        ${inCategory ? '<button class="link" data-act="question-set" data-set="full">Back to mixed questions</button>'
+          : '<button class="link" data-act="question-set" data-set="quick">Go to quick start</button>'}`;
 
   if (pos >= questions.length) {
     if (quick) return `${progress}<section class="card done quick-finish" tabindex="-1" aria-labelledby="quick-finish-title">
       <h2 id="quick-finish-title">Quick start complete</h2>
-      <p>You can keep building your list by category or review what you’ve chosen so far.</p>
+      <p>Keep building with questions from different categories, or review what you’ve chosen so far.</p>
       <div class="finish-actions">
         <button class="primary" data-act="question-set" data-set="full">Keep building my list</button>
         <button class="link" data-act="view" data-v="review">Review my answers</button>
@@ -556,7 +618,7 @@ function buildView() {
       ? `${left} trait${left === 1 ? ' is' : 's are'} still unanswered. You can revisit them by category.`
       : 'Review your list and add anything that’s missing.';
     return `${progress}<div class="card done" tabindex="-1">
-      <h2>You reached the end of the questionnaire</h2>
+      <h2>${inCategory ? `You reached the end of ${esc(viewLabel)}` : 'You reached the end of the questionnaire'}</h2>
       <p>${summary}</p>
       <button class="primary" data-act="view" data-v="review">Review my list</button>
     </div>${jump}`;
@@ -565,15 +627,18 @@ function buildView() {
   const q = questions[pos];
   const t = all.find(x => x.id === q.id);
   const blank = t.text.includes('___');
+  const childrenAnswered = t.childChoice || state.answers[q.id]?.text !== undefined || t.imp;
   return `${progress}
     <div class="card question" tabindex="-1" aria-labelledby="question-category">
       <p class="cat" id="question-category">${esc(catName(q.cat))} · ${pos + 1} of ${questions.length}</p>
-      <label class="sr" for="trait">Trait wording</label>
-      <textarea id="trait" class="trait" rows="1" aria-describedby="trait-hint" data-edit="${q.id}">${esc(t.text)}</textarea>
-      <p class="hint" id="trait-hint">${blank ? 'Fill in the blank. ' : 'You can edit the wording. '}${esc(q.h || '')}</p>
-      <p class="ask">${ASK[t.kind]}</p>
-      <div class="choices">${Object.entries(IMP[t.kind]).map(([k, label], i) =>
-        `<button class="choice ${k}${t.imp === k ? ' on' : ''}" data-act="choose" data-id="${q.id}" data-imp="${k}" aria-pressed="${t.imp === k}"><kbd aria-hidden="true">${i + 1}</kbd><span class="ic" aria-hidden="true">${ICON[k]}</span>${label}</button>`).join('')}</div>
+      ${q.prompt ? childrenChoices(q, t) : ''}
+      ${!q.prompt || childrenAnswered ? `<label class="${q.prompt ? 'trait-label' : 'sr'}" for="trait">${q.prompt ? 'How this will appear on your list' : 'Trait wording'}</label>
+        <textarea id="trait" class="trait" rows="1" aria-describedby="trait-hint" data-edit="${q.id}">${esc(t.text)}</textarea>
+        <p class="hint" id="trait-hint">${blank ? 'Fill in the blank. ' : 'You can edit the wording. '}${q.prompt ? '' : esc(q.h || '')}</p>
+        <p class="ask">${ASK[t.kind]}</p>
+        <div class="choices">${Object.entries(IMP[t.kind]).map(([k, label], i) =>
+          `<button class="choice ${k}${t.imp === k ? ' on' : ''}" data-act="choose" data-id="${q.id}" data-imp="${k}" aria-pressed="${t.imp === k}"><kbd aria-hidden="true">${i + 1}</kbd><span class="ic" aria-hidden="true">${ICON[k]}</span>${label}</button>`).join('')}</div>
+        ${t.imp === 'conditional' ? `<p class="style-condition">${esc(preferenceLabel(t))}</p>` : ''}` : ''}
       <div class="nav">
         <button class="link" data-act="goto" data-i="${pos - 1}" ${pos === 0 ? 'disabled' : ''}>← Back</button>
         <button class="link" data-act="goto" data-i="${pos + 1}" data-step="${q.id}">Skip for now →</button>
@@ -581,17 +646,30 @@ function buildView() {
     </div>${jump}`;
 }
 
+function childrenChoices(q, t) {
+  return `<fieldset class="children-choices" aria-describedby="children-hint">
+    <legend>${esc(q.prompt)}</legend>
+    <p class="hint" id="children-hint">${esc(q.h)}</p>
+    <div class="choices">${Object.entries(q.options).map(([value, option]) =>
+      `<button class="choice${t.childChoice === value ? ' on' : ''}" data-act="children-choice" data-id="${q.id}" data-choice="${value}" aria-pressed="${t.childChoice === value}">${option.label}</button>`).join('')}</div>
+  </fieldset>`;
+}
+
 const ASK = {
-  flag: 'Red flags are on by default. Is this one a red flag for you?',
-  deal: 'Is this a dealbreaker for you?',
+  flag: 'Keep this behavior as a red flag?',
+  style: 'How would this way of handling disagreements work for you?',
+
+  deal: 'How important is this to you?',
   pref: 'How important is this to you?',
 };
 
 function traitRow(t) {
   return `<li class="row">
     <textarea class="text" rows="1" data-edit="${t.id}" aria-label="Trait wording">${esc(t.text)}</textarea>
-    <select data-act="imp" data-id="${t.id}" aria-label="Importance">${Object.entries(IMP[t.kind]).map(([k, l]) =>
+    <select data-act="imp" data-id="${t.id}" aria-label="${t.kind === 'style' ? 'Conflict style preference' : 'Importance'}">${Object.entries(IMP[t.kind]).map(([k, l]) =>
       `<option value="${k}"${t.imp === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+    ${t.imp === 'conditional' ? `<span class="style-condition">${esc(t.condition)}</span>
+      <button class="link" data-act="edit-condition" data-id="${t.id}">Edit condition</button>` : ''}
     ${t.custom ? `<button class="link danger" data-act="del-trait" data-id="${t.id}" aria-label="Delete">Delete</button>` : ''}
   </li>`;
 }
@@ -600,6 +678,7 @@ function reviewView() {
   const all = traits();
   const flags = all.filter(t => t.imp === 'flag'), deals = all.filter(t => t.imp === 'must' && t.kind === 'deal');
   const must = all.filter(t => t.imp === 'must' && t.kind === 'pref'), nice = all.filter(t => t.imp === 'nice'), skip = all.filter(t => t.imp === 'skip');
+  const styles = all.filter(t => t.kind === 'style' && t.imp && t.imp !== 'skip');
   const group = (list, title, open = true) => `<details class="review-group" data-group="${title}" ${(reviewGroups.get(title) ?? open) ? 'open' : ''}><summary><h2>${title} <span class="count">${list.length}</span></h2></summary>
     ${CATEGORIES.map(c => {
       const ts = list.filter(t => t.cat === c.id);
@@ -608,11 +687,12 @@ function reviewView() {
   return `
     <h1 class="section-title">A love note to your future self</h1>
     ${group(flags, '⚑ Red flags')}
-    ${group(deals, 'Dealbreakers')}
-    ${must.length > MUST_WARN ? `<p class="note">You have ${must.length} must-haves, not counting red flags and dealbreakers. That's a lot. Hinge's relationship scientist warns that a long list of must-haves can rule out great partners. Could some of these be nice-to-haves?</p>` : ''}
-    ${group(must, 'Must have')}
+    ${group(deals, 'Practical must-haves')}
+    ${styles.length ? group(styles, 'Conflict styles') : ''}
+    ${must.length > MUST_WARN ? `<p class="note">You have ${must.length} other must-haves. If any are flexible, consider marking them Nice to have.</p>` : ''}
+    ${group(must, 'Other must-haves')}
     ${group(nice, 'Nice to have')}
-    ${group(skip, 'Doesn\'t matter', false)}
+    ${group(skip, 'Left off my list', false)}
     `;
 }
 
@@ -659,8 +739,8 @@ function personMetrics(s) {
   }
   return `<dl class="metrics">
     <div><dt>Red flags</dt><dd>${flags}</dd></div>
-    <div><dt>Dealbreakers</dt><dd>${checkedSummary(s.deal, 'pass')}</dd></div>
-    <div><dt>Must-haves</dt><dd>${checkedSummary(s.must, 'met')}</dd></div>
+    <div><dt>Practical must-haves</dt><dd>${checkedSummary(s.deal, 'met')}</dd></div>
+    <div><dt>Other must-haves</dt><dd>${checkedSummary(s.must, 'met')}</dd></div>
     <div><dt>Nice-to-haves</dt><dd>${checkedSummary(s.nice, 'met')}</dd></div>
   </dl>`;
 }
@@ -693,7 +773,9 @@ function personView(p) {
   const section = (b, title, sub = '') => {
     const ts = chosen().filter(t => bucket(t) === b);
     return ts.length ? `<h2>${title}</h2>${sub}<ul class="rows">${ts.map(t => `<li class="row rate">
-      <span class="text" id="rating-${t.id}">${esc(t.text)}</span>
+      <span class="text" id="rating-${t.id}">${esc(t.text)}
+        ${t.kind === 'style' ? `<span class="style-condition">${esc(preferenceLabel(t))}</span>` : ''}
+      </span>
       <span class="seg" role="group" aria-labelledby="rating-${t.id}">${Object.entries(rateLabels(t)).map(([k, l]) =>
         `<button class="${k}${rating(p, t) === k ? ' on' : ''}" data-act="rate" data-id="${t.id}" data-r="${k}" aria-pressed="${rating(p, t) === k}">${l}</button>`).join('')}</span>
       ${observationView(p, t)}
@@ -713,8 +795,9 @@ function personView(p) {
     </div>
     ${chosen().length ? '' : '<p class="muted">Choose traits in Build my list to rate this person here.</p>'}
     ${section('flag', '⚑ Red flags', '<p class="muted">Have you seen any of these? One bad day isn\'t a pattern, but a pattern is a warning.</p>')}
-    ${section('deal', 'Dealbreakers')}
-    ${section('must', 'Must have')}
+    ${section('deal', 'Practical must-haves')}
+    ${section('style', 'Conflict styles', '<p class="muted">Think about how this approach works for you when you disagree.</p>')}
+    ${section('must', 'Other must-haves')}
     ${section('nice', 'Nice to have')}
     ${p.kind === 'ex' ? reflectionView(p) : ''}
     <p><button class="link danger" data-act="del-person" data-id="${p.id}">Remove ${esc(p.name)}</button></p>`;
@@ -786,7 +869,7 @@ async function startList(button) {
 function moveThroughQuestions(position, step, event) {
   const finishingQuickStart = state.questionSet === 'quick'
     && questionPosition() < QUICK_QUESTIONS.length && position === QUICK_QUESTIONS.length;
-  if (finishingQuickStart && event.detail) {
+  if (finishingQuickStart && event?.detail) {
     lastQuickAnswerTap = { x: event.clientX, y: event.clientY, at: performance.now() };
   }
   setQuestionPosition(position);
@@ -826,13 +909,38 @@ document.addEventListener('click', e => {
       changed();
       focusQuestion();
       break;
+    case 'question-category': {
+      const questions = QUESTIONS_BY_CATEGORY.get(d.cat);
+      if (!questions?.length) break;
+      state.questionSet = 'category';
+      state.categoryId = d.cat;
+      state.categoryQuestion = questions[0].id;
+      changed();
+      focusQuestion();
+      break;
+    }
     case 'goto':
       moveThroughQuestions(+d.i, d.step, e);
       break;
-    case 'choose':
-      setTrait(d.id, { imp: d.imp });
-      moveThroughQuestions(questionPosition() + 1, d.id, e);
+    case 'children-choice': {
+      const q = QUESTIONS.find(question => question.id === d.id);
+      const answer = state.answers[d.id];
+      if (answer?.childChoice !== d.choice) {
+        setTrait(d.id, { childChoice: d.choice, text: q.options[d.choice].trait });
+        changed();
+        $app.querySelector(`[data-act="children-choice"][data-choice="${d.choice}"]`).focus({ preventScroll: true });
+      }
       break;
+    }
+    case 'choose':
+      if (d.imp === 'conditional') openCondition(d.id, true);
+      else {
+        setTrait(d.id, { imp: d.imp });
+        moveThroughQuestions(questionPosition() + 1, d.id, e);
+      }
+      break;
+    case 'edit-condition': openCondition(d.id); break;
+    case 'condition-close': $conditionDialog.close(); break;
     case 'add-open': openAdd(); break;
     case 'reflection-trait': {
       const text = state.people.find(p => p.id === personId)?.reflection?.[d.key];
@@ -860,12 +968,15 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   if (e.target.dataset.act === 'imp') {
     const { id } = e.target.dataset;
-    setTrait(id, { imp: e.target.value });
-    changed();
-    const select = $app.querySelector(`select[data-id="${CSS.escape(id)}"]`);
-    const group = select?.closest('details');
-    if (group?.open) select.focus();
-    else group?.querySelector('summary').focus();
+    const value = e.target.value;
+    if (value === 'conditional') {
+      e.target.value = traits().find(t => t.id === id).imp;
+      openCondition(id);
+    } else {
+      setTrait(id, { imp: value });
+      changed();
+      focusPreference(id);
+    }
   } else if (e.target.dataset.act === 'person-kind') {
     const p = state.people.find(person => person.id === personId);
     p.kind = e.target.value;
@@ -898,14 +1009,50 @@ document.addEventListener('input', e => {
   }
 });
 
+function focusPreference(id) {
+  const select = $app.querySelector(`select[data-id="${CSS.escape(id)}"]`);
+  const group = select?.closest('details');
+  if (group?.open) select.focus();
+  else group?.querySelector('summary').focus();
+}
+
+function openCondition(id, advance = false) {
+  const trait = traits().find(t => t.id === id);
+  $conditionDialog.dataset.trait = id;
+  $conditionDialog.dataset.advance = advance ? 'yes' : 'no';
+  $conditionDialog.querySelector('.condition-trait').textContent = trait.text;
+  $conditionDialog.querySelector('input').value = trait.condition ?? '';
+  $conditionDialog.showModal();
+}
+
+function saveCondition(form) {
+  const condition = new FormData(form).get('condition').trim();
+  const { trait, advance } = $conditionDialog.dataset;
+  if (!condition) return;
+  setTrait(trait, { imp: 'conditional', condition });
+  $conditionDialog.close();
+  if (advance === 'yes') moveThroughQuestions(questionPosition() + 1, trait);
+  else {
+    changed();
+    focusPreference(trait);
+  }
+}
+
 document.addEventListener('submit', e => {
   const formType = e.target.dataset.form;
+  if (formType === 'style-condition') {
+    e.preventDefault();
+    saveCondition(e.target);
+    return;
+  }
   if (formType !== 'add-trait' && formType !== 'add-person') return;
   e.preventDefault();
   const f = new FormData(e.target);
   const id = Date.now().toString(36);
   if (formType === 'add-trait') {
-    state.custom.push({ id: 'c-' + id, cat: f.get('cat'), text: f.get('text').trim(), imp: f.get('imp') });
+    const trait = { id: 'c-' + id, cat: f.get('cat'), text: f.get('text').trim(), imp: f.get('imp') };
+    if (trait.imp === 'conditional') trait.condition = f.get('condition').trim();
+    state.custom.push(trait);
     $dialog.close();
     toast(`Added to ${catName(f.get('cat'))}`);
   } else {
@@ -927,10 +1074,20 @@ const $dialog = document.getElementById('add-dialog');
 const $addForm = $dialog.querySelector('form');
 $addForm.cat.innerHTML = CATEGORIES.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
 $addForm.cat.addEventListener('change', fillImp);
+$addForm.imp.addEventListener('change', showAddCondition);
+
+function showAddCondition() {
+  const field = $addForm.querySelector('[name="condition"]');
+  const needed = $addForm.imp.value === 'conditional';
+  field.closest('label').hidden = !needed;
+  field.disabled = !needed;
+  field.required = needed;
+}
 function fillImp() {
   const kind = kindOf($addForm.cat.value);
   $addForm.imp.innerHTML = Object.entries(IMP[kind]).filter(([k]) => k !== 'skip')
-    .map(([k, l]) => `<option value="${k}"${k === (kind === 'flag' ? 'flag' : 'nice') ? ' selected' : ''}>${ICON[k]} ${l}</option>`).join('');
+    .map(([k, l]) => `<option value="${k}"${k === (kind === 'flag' ? 'flag' : kind === 'style' ? 'works' : 'nice') ? ' selected' : ''}>${ICON[k]} ${l}</option>`).join('');
+  showAddCondition();
 }
 function openAdd(text = '', reflectionSource = '') {
   const f = $addForm;
@@ -951,10 +1108,10 @@ function toast(text) {
 }
 
 document.addEventListener('keydown', e => {
-  if (!started || connecting || openingLetter || $dialog.open || $listDialog.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  if (!started || connecting || openingLetter || $dialog.open || $conditionDialog.open || $listDialog.open || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
   if (e.key === '+') { e.preventDefault(); openAdd(); return; }
   if (view !== 'build') return;
-  if (/^[1-3]$/.test(e.key)) document.querySelectorAll('[data-act="choose"]')[+e.key - 1]?.click();
+  if (/^[1-4]$/.test(e.key)) document.querySelectorAll('[data-act="choose"]')[+e.key - 1]?.click();
 });
 
 /* ---------- Start ---------- */
